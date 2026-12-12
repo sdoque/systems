@@ -82,6 +82,7 @@ own — and what it looks like when it has gone wrong.
 | System | Description |
 |---|---|
 | `parallax` | Controls a standard servo motor with PWM; exposes a rotation service (GET current position, PUT new position) |
+| `parallax360` | Drives a Parallax ActivityBot 360° from a Raspberry Pi 5: two Feedback 360° servos by hardware PWM, measured by their own angle sensors; wheels and a vehicle served as the loader serves them |
 | `parallax4` | Controls four independent PWM servo motors; exposes a rotation service per channel |
 
 ### Mobile machines

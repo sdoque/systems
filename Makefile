@@ -14,10 +14,10 @@ SYSTEMS := assessor authorizer beehive beekeeper busdriver ca cartographer clerk
            collector democrat drafter ds18b20 ds18b20F emulator envoy esr ethermostat \
            filmer flattener gamer guetteur hobbyist kgrapher leveler loader maitreD \
            meteorologue modboss modeler navigator nurse orchestrator painter parallax parallax360 \
-           photographer recognizer revolutionary sailor sapper spiker telegrapher \
+           photographer quartermaster recognizer revolutionary sailor sapper spiker telegrapher \
            thermostat tracker uaclient vigie weatherman
 
-.PHONY: all ci release rpi win mac test lint clean whitelist $(SYSTEMS)
+.PHONY: all ci release rpi win mac test lint clean whitelist manifest $(SYSTEMS)
 
 # The systems worth building for a host that is not a Raspberry Pi: a maitreD
 # to attest on it, a registrar so its systems' default is right, and the
@@ -199,6 +199,28 @@ $(STAGING)/ca/whitelist-manifest.txt: $(foreach sys,$(SYSTEMS),$(STAGING)/$(sys)
 		printf '%-40s %s\n' "$$(basename $$bin)" "$$hash" >> $@; \
 	done
 	@echo "Wrote $@"
+
+# --- Signed manifest -----------------------------------------------------------
+#
+# What the quartermasters install from. `make manifest VERSION=1.2.3` lists
+# every staged Pi binary with its hash and size, and signs the list with the
+# release key:
+#
+#   $(STAGING)/manifest.json      — read by every quartermaster
+#   $(STAGING)/manifest.json.sig  — its Ed25519 signature
+#
+# The hashes are those of the whitelist, from the same files, so what a host
+# installs is what the CA certifies. Publish both with the binaries.
+#
+# The key is made once, with
+#     cd quartermaster && go run . -keygen $(RELEASE_KEY)
+# which prints the public key every quartermaster is configured with. Keep the
+# key off the hosts and out of the repository; RELEASE_KEY can point at a USB
+# stick.
+RELEASE_KEY ?= $(HOME)/.mbaigo/release-ed25519.pem
+
+manifest: whitelist
+	cd quartermaster && go run . -sign -key $(RELEASE_KEY) -root $(STAGING) -release $(VERSION) -out $(STAGING)/manifest.json
 
 # --- Housekeeping -------------------------------------------------------------
 

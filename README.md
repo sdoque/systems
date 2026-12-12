@@ -60,6 +60,7 @@ own — and what it looks like when it has gone wrong.
 | `ca` | Issues the certificates that give every system a verifiable identity |
 | `maitreD` | Attests a requesting binary's hash against the CA-mastered whitelist before the CA signs for it, and reports how loaded its host is |
 | `authorizer` | Decides which system may use which service, and mints the access token that proves it |
+| `quartermaster` | Keeps a host's systems at the release its cloud follows: installs from a signed manifest in a fixed order, checks each comes back certified, rolls back one that does not, and reports what runs |
 
 ### Sensors and gateways
 

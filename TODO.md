@@ -267,6 +267,13 @@ say why here and then delete the entry.
   difference of the wheels, and wheel steps gated out when they disagree with
   it, which is what slip looks like.
 - **`afo-lis.ttl` uses a range class it does not declare.**
+- **modboss streams every poll of a binary input until mbaigo is tagged.**
+  `SignalB_v1a.DistanceFrom` is on mbaigo's dev branch; with v0.4.4 a coil or
+  discrete input is sent to its subscribers on every poll, twenty times a
+  second. Tag mbaigo and bump modboss's pin.
+- **A light beam shorter than modboss's poll period can be missed.** If parts
+  must be counted, the WAGO program should latch or count the interruption and
+  modboss stream the count.
 
 ## Vocabulary
 
@@ -360,3 +367,6 @@ The quartermaster (install, verify, roll back, update itself) is tested against
 a fake systemd only. parallax360 has not driven a wheel: the feedback decoding,
 the PWM through sysfs on the RP1 and the control loop's gains are from the
 datasheet and a simulated robot.
+
+modboss's shared, reconnecting connection and its poller are tested against a
+fake Modbus server only, not yet against the WAGO.

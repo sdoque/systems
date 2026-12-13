@@ -71,7 +71,7 @@ own — and what it looks like when it has gone wrong.
 | `beekeeper` | Exposes ZigBee devices paired to a RaspBee II / deCONZ gateway (plugs, lights, sensors) as Arrowhead services |
 | `meteorologue` | Exposes Netatmo weather station modules (indoor, outdoor, rain, wind) as Arrowhead services |
 | `weatherman` | Exposes a Davis Vantage Pro 2 weather station connected via USB serial as Arrowhead services |
-| `modboss` | Reads and writes Modbus coils, discrete inputs, holding and input registers over TCP or RTU |
+| `modboss` | Reads and writes Modbus coils, discrete inputs, holding and input registers over TCP, and streams the readable ones as they change |
 | `revolutionary` | Reads digital/analog inputs and writes digital outputs on a RevPi Connect 4 PLC |
 | `uaclient` | Browses an OPC UA server and exposes its nodes as readable (and where supported, writable) Arrowhead services |
 | `telegrapher` | Bridges MQTT topics into the Arrowhead local cloud — subscribes to topics (GET) and publishes to them (PUT) |

@@ -74,7 +74,7 @@ The publisher then tells subscribers only about changes:
 
 | register | sent when |
 |---|---|
-| coil, discrete input | it flips (needs mbaigo with `SignalB_v1a.DistanceFrom`, after v0.4.4; with v0.4.4 every poll is sent) |
+| coil, discrete input | it flips (since mbaigo v0.4.5; with an earlier mbaigo every poll is sent) |
 | holding, input register | it moves by the service's `threshold`; 0, the default, means any change |
 
 A stream that has said nothing for `heartbeat` seconds (5 by default) repeats

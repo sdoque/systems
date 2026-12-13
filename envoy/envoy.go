@@ -145,9 +145,9 @@ Flags:
 	// about the whitelist beats hanging. In -serve mode it is a system in
 	// systems.txt like any other, and every other one retries until what it
 	// needs appears — which matters most exactly when this fired: after a
-	// redeploy, when every hash has changed and the maitreD is still serving a
-	// cached whitelist for up to five minutes. Exiting there means the cloud
-	// comes back without its viewer and nobody notices until they look.
+	// redeploy, when every hash has changed and the CA's whitelist may not yet
+	// carry the new one. Exiting there means the cloud comes back without its
+	// viewer and nobody notices until they look.
 	certReady := usecases.EnsureCertReady(&sys)
 	if *serveMode {
 		waiting := time.NewTicker(30 * time.Second)

@@ -99,11 +99,17 @@ release**: a binary not hashed in this step will never be issued a
 certificate, and a binary rebuilt after it has a different hash and is a
 different binary as far as the cloud is concerned.
 
-Two things about the Makefile worth knowing before they cost an afternoon.
-Each system's rule depends on its own `.go` files only, so **a change in
-`mbaigo` rebuilds nothing** — `rm rpiExec/*/*_rpi64 && make rpi` forces it.
-And the whitelist must be regenerated after any rebuild, or the CA will refuse
-the binaries you just built.
+Two things about the Makefile worth knowing. Each system's rule depends on its
+own sources, its module files and every `.go` file of the local `mbaigo`
+checkout, so a change in the framework rebuilds every system. (It used to
+rebuild nothing, and a whitelist made after that agreed with the stale
+binaries.) And the whitelist must be regenerated after any rebuild, or the CA
+will refuse the binaries you just built: `make release VERSION=x.y.z` does the
+clean build and the whitelist together.
+
+If the hosts run the quartermaster, `make manifest VERSION=x.y.z` then signs
+the list of binaries the hosts install from, with the release key kept on a
+USB stick; see [quartermaster/README.md](quartermaster/README.md).
 
 ### 2. On the CA host
 
@@ -131,8 +137,11 @@ step, not a script's) and **the scripts themselves**, which live in `shells/`
 and not in `rpiExec/`. Copy `start_systems.sh` and `stop_systems.sh` beside
 the binaries.
 
-Then copy `rpiExec/` — or run `download_systems.sh` from `shells/`, then copy
-the whitelist into `ca/` by hand, since the downloader cannot ship it.
+Then copy `rpiExec/` — or run `downloader.sh` from `shells/`, which fetches
+the binaries named in `systems.txt` from the LTU server, then copy the
+whitelist into `ca/` by hand, since the downloader cannot ship it. (Not
+`download_systems.sh`: it reads GitHub, and the binaries are not published
+there.)
 
 Write `systems.txt`. Order matters at the top and not much after it:
 
@@ -204,9 +213,21 @@ you can fix before the cloud is doing anything that matters.
 
 ### 6. Make it come back
 
-Install `shells/mbaigo-cloud.service` so the cloud restarts with the host.
-The cottage exists because of this step: a cloud that does not come back after
-a power cut is, in a Norrbotten winter, a burst pipe.
+Make the cloud start with the host. The cottage exists because of this step:
+a cloud that does not come back after a power cut is, in a Norrbotten winter,
+a burst pipe.
+
+Two ways, and the second replaces the first:
+
+- **`shells/mbaigo-cloud.service`**, which runs `start_systems.sh` at boot. It
+  restarts the tmux session, not the systems in it: a system that exits stays
+  down until someone notices. This is what the hosts run today.
+- **One systemd user unit per system**, `mbaigo@<system>.service`, from
+  [quartermaster/systemd/](quartermaster/systemd/). Each system is restarted
+  when it fails, its log is in the journal, and the quartermaster can update
+  it. Disable `mbaigo-cloud.service` first, or every system runs twice. The
+  steps are in the quartermaster's README, *On each host, once*. Not yet run
+  on a real host: the lab bench goes first, the cottage after.
 
 ---
 
@@ -244,7 +265,7 @@ The first run of this found the framework returning the file's dead
 orchestrator without looking further; that is fixed (`mbaigo b90a702`), and it
 is why step 3 says to leave the entry alone — it is the test.
 
-Expect the first five minutes to say *not in whitelist* — see below.
+If the new host's systems say *not in whitelist*, see *When it does not start* below.
 
 ---
 
@@ -353,12 +374,9 @@ Tested on 30 August 2026 by stopping aiko's registrar with two hosts running.
 ## When it does not start
 
 **Everything says *the CA refused to certify (403): Attestation failed —
-Executable not in whitelist*, for about five minutes, then works.** The
-maitreD loads `whitelist.cache.json` at startup and re-syncs from the CA every
-five minutes. After any rebuild every hash has changed and the cached list is
-the old one. Wait, or restart the maitreD.
-
-**The same, and it never clears.** One of: the whitelist was not regenerated
+Executable not in whitelist*.** The CA reads `whitelist.json` on every request
+and the maitreD holds no copy, so there is nothing to wait out: a correct
+whitelist takes effect on the next attempt. One of: the whitelist was not regenerated
 after the build; the copy on the CA host is older than the binaries; the CA
 cannot reach this host's maitreD (firewall, or `maitreDPort` wrong); or the
 binary was rebuilt after the whitelist was made — `sha256sum <binary>` and

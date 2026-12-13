@@ -60,6 +60,7 @@ own — and what it looks like when it has gone wrong.
 | `ca` | Issues the certificates that give every system a verifiable identity |
 | `maitreD` | Attests a requesting binary's hash against the CA-mastered whitelist before the CA signs for it, and reports how loaded its host is |
 | `authorizer` | Decides which system may use which service, and mints the access token that proves it |
+| `quartermaster` | Keeps a host's systems at the release its cloud follows: installs from a signed manifest in a fixed order, checks each comes back certified, rolls back one that does not, and reports what runs |
 
 ### Sensors and gateways
 
@@ -70,7 +71,7 @@ own — and what it looks like when it has gone wrong.
 | `beekeeper` | Exposes ZigBee devices paired to a RaspBee II / deCONZ gateway (plugs, lights, sensors) as Arrowhead services |
 | `meteorologue` | Exposes Netatmo weather station modules (indoor, outdoor, rain, wind) as Arrowhead services |
 | `weatherman` | Exposes a Davis Vantage Pro 2 weather station connected via USB serial as Arrowhead services |
-| `modboss` | Reads and writes Modbus coils, discrete inputs, holding and input registers over TCP or RTU |
+| `modboss` | Reads and writes Modbus coils, discrete inputs, holding and input registers over TCP, and streams the readable ones as they change |
 | `revolutionary` | Reads digital/analog inputs and writes digital outputs on a RevPi Connect 4 PLC |
 | `uaclient` | Browses an OPC UA server and exposes its nodes as readable (and where supported, writable) Arrowhead services |
 | `telegrapher` | Bridges MQTT topics into the Arrowhead local cloud — subscribes to topics (GET) and publishes to them (PUT) |
@@ -82,6 +83,7 @@ own — and what it looks like when it has gone wrong.
 | System | Description |
 |---|---|
 | `parallax` | Controls a standard servo motor with PWM; exposes a rotation service (GET current position, PUT new position) |
+| `parallax360` | Drives a Parallax ActivityBot 360° from a Raspberry Pi 5: two Feedback 360° servos by hardware PWM, measured by their own angle sensors; wheels and a vehicle served as the loader serves them |
 | `parallax4` | Controls four independent PWM servo motors; exposes a rotation service per channel |
 
 ### Mobile machines
@@ -110,7 +112,7 @@ curvature, with left positive (ISO 8855), and knows nothing of the machine.
 
 | System | Description |
 |---|---|
-| `thermostat` | PID controller that consumes a temperature service and drives a servo motor to a target setpoint |
+| `thermostat` | PI controller that consumes a temperature service and drives a servo motor to a target setpoint |
 | `ethermostat` | P-controller that discovers electrical heating plugs (via beekeeper) and matching temperature services (via meteorologue) by functional location, and switches each plug on or off to maintain a per-heater setpoint |
 | `leveler` | Consumes a temperature and a servo position service to maintain a setpoint via feedback control |
 | `flattener` | Adjusts a thermostat setpoint inversely to the electricity spot price to flatten peak energy demand |

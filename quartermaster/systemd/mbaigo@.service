@@ -1,0 +1,34 @@
+# mbaigo@.service — one mbaigo system, as a systemd user unit.
+#
+# Install in the user's manager, the user that runs every system on the host:
+#   cp mbaigo@.service mbaigo-rollback@.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now mbaigo@maitreD mbaigo@esr mbaigo@thermostat
+# and once per host, so the systems start at boot without anyone logged in:
+#   sudo loginctl enable-linger $USER
+#
+# The instance name is the system's folder in ~/rpiExec. Which instances are
+# enabled is what the host runs, and what the quartermaster keeps up to date.
+
+[Unit]
+Description=mbaigo system %i
+Documentation=https://github.com/sdoque/systems/tree/main/quartermaster
+# A system that fails five times in two minutes is left failed rather than
+# restarted forever; a configuration error does not fix itself.
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+WorkingDirectory=%h/rpiExec/%i
+ExecStart=%h/rpiExec/%i/%i_rpi64
+# mbaigo systems shut down on SIGINT, as on Ctrl-C in a terminal: they
+# unregister and stop serving. SIGTERM is not handled and would kill them.
+KillSignal=SIGINT
+TimeoutStopSec=15
+# Restarted when it exits with an error, which is what log.Fatal does.
+# Each system was until now nobody's child inside tmux, and stayed down.
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

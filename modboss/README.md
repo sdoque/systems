@@ -6,13 +6,7 @@ This system offers as services specific digital input and outputs (discrete inpu
 The system was named Modboss because the system has a Modbus client as unit asset and the server on the PLC was called a slave.
 
 ## Compiling
-To compile the code, one needs to get the mbaigo module
-```go get github.com/sdoque/mbaigo```
-and initialize the *go.mod* file with ``` github.com/sdoque/systems/modboss``` before running *go mod tidy*.
-
-The reason the *go.mod* file is not included in the repository is that when developing the aigo module, a replace statement needs to be included to point to the development code.
-
-To run the code, one just needs to type in ```go run modbus.go thing.go``` within a terminal or at a command prompt.
+The module's *go.mod* is in the repository. To run the code, type ```go run .``` within this directory.
 
 It is **important** to start the program from within it own directory (and each system should have their own directory) because it looks for its configuration file there. If it does not find it there, it will generate one and shutdown to allow the configuration file to be updated.
 
@@ -64,6 +58,50 @@ working has to be locatable from its registration alone. A four-field entry
 remains valid and means the device is wherever its PLC is, which is right for
 anything inside the cabinet and wrong for anything outside it.
 
+## Following a register
+
+Every readable register (`ro` or `rw`) can be followed: a consumer that asks
+for its service with `Accept: text/event-stream` gets the current value at
+once and then one event each time it changes, instead of polling modboss. A
+light beam or a status flag can then trigger another system within a poll
+period of happening.
+
+Modbus TCP has no push, so modboss still polls the PLC, once per `pollMs`
+(50 by default) for all registers together. It makes one request per register
+kind per cycle when the addresses lie close together, and falls back to one
+per register when the PLC refuses a range that has unmapped addresses in it.
+The publisher then tells subscribers only about changes:
+
+| register | sent when |
+|---|---|
+| coil, discrete input | it flips (since mbaigo v0.4.5; with an earlier mbaigo every poll is sent) |
+| holding, input register | it moves by the service's `threshold`; 0, the default, means any change |
+
+A stream that has said nothing for `heartbeat` seconds (5 by default) repeats
+the value, so a subscriber can tell a steady input from a modboss that has
+gone. A subscriber may ask for its own heartbeat and threshold in the query
+string, within `fastestHeartbeat` and `finestThreshold`.
+
+**A short pulse can be missed.** A beam interrupted for less than `pollMs` may
+fall between two polls and never be seen. When every part must be counted,
+let the PLC do it: latch the interruption until it is read, or count it in a
+register, and follow the count. A count cannot be missed; the next poll
+carries it.
+
+**While the PLC is unreachable nothing is published.** The heartbeat goes on
+repeating the last value read, with the time it was read, so a consumer can
+see how old it is. modboss logs when the PLC stops answering and when it
+answers again, not every failed poll. It reconnects by itself, and it starts
+even when the PLC is off, waiting for it, which is what happens after a power
+cut when the Pi is up first.
+
+**One connection, one exchange at a time.** Every register, the poller and
+every HTTP request share one connection to the PLC, and each request waits
+for its own answer, matched by transaction ID. A read the PLC cannot answer
+returns 502 Bad Gateway; a write the PLC refuses returns 502, and a value that
+does not fit the register (a binary signal to a register, a number outside
+0–65535) returns 400. A failed write used to be answered 200.
+
 To build the software for one's own machine,
 ```go build -o modboss_imac```, where the ending is used to clarify for which platform the code is for.
 
@@ -71,7 +109,7 @@ To build the software for one's own machine,
 ## Cross compiling/building
 The following commands enable one to build for different platforms:
 
-- Raspberry Pi 64: ```GOOS=linux GOARCH=arm64 go build -o modboss_rpi64 modboss.go thing.go```
+- Raspberry Pi 64: ```GOOS=linux GOARCH=arm64 go build -o modboss_rpi64 .```
 
 
 One can find a complete list of platform by typing *‌go tool dist list* at the command prompt

@@ -1,0 +1,13 @@
+# mbaigo-rollback@.service — put back a system's previous binary and start it.
+#
+# Started by systemd, not by hand: mbaigo@quartermaster.service names it in
+# OnFailure=, so a new quartermaster that will not even start (it crashes until
+# systemd stops restarting it) is replaced by the one it replaced. A
+# quartermaster that starts but does not come up restores itself.
+
+[Unit]
+Description=put back the previous binary of mbaigo system %i
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'cd "%h/rpiExec/%i" && test -f "%i_rpi64.previous" && mv -f "%i_rpi64.previous" "%i_rpi64" && systemctl --user reset-failed "mbaigo@%i.service" && systemctl --user start "mbaigo@%i.service"'

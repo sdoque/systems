@@ -10,66 +10,17 @@ say why here and then delete the entry.
 
 ## Now redundant, to be removed
 
-- **Still there after the failover work of 30 August**, and now with a second
-  reason to remove it: a standby refuses reads, so a backfill that reads a
-  standby's list gets the referral and nothing else.
-
 - **The ESR's hand-rolled `syslist` backfill** (`esr/thing.go`, in `newResource`).
   The framework fills a configured asset's services from its template now
   (`usecases.fillServicesFromTemplates`), which covers a service the file has
   never heard of — exactly this case. The special case was left in place rather
   than removed on the same day the general fix landed. Remove it, and let the
   ESR's own test for a declared `syslist` prove the general path works.
+  Still there after the failover work of 30 August, and now with a second
+  reason to remove it: a standby refuses reads, so a backfill that reads a
+  standby's list gets the referral and nothing else.
 
 ## Unexplained
-
-- **Correction, 30 August 2026:** an earlier reading of this — that the
-  orchestrator and authorizer "never retry" after losing a startup race with the
-  ESR — was wrong. `registration.go` re-resolves the registrar every five
-  seconds, and `CachedURL.Resolve` deliberately does not cache a failure, so both
-  recover on their own. The `failed to find lead registrar` line is one transient
-  failure being logged, not a permanent state. What actually broke that cloud was
-  configuration: an empty authorizer URL and a plaintext orchestrator URL.
-
-- **A fresh install cannot start at all.** Two defects compound, and together
-  they mean a cloud this framework generates today, on one host, never comes up.
-  Reproduced from nothing on a second Pi, 22 August.
-
-  First: `usecases.setupDefaultConfig` seeds every core URL with the host's LAN
-  address, so a maitreD reaching the CA arrives from that address, while the
-  CA's own template authorizes maitreD enrollment from `127.0.0.1` and `::1`
-  only. Two defaults written by the same framework disagree:
-
-      certify: denied maitreD enrollment from "10.0.0.33" (maitreDHosts=[127.0.0.1 ::1])
-
-  Second, and independent: the maitreD fetches the whitelist **once** at
-  startup. `runSyncLoop` tries, and on failure with no cache on disk returns an
-  error that exits the process. So the refusal above is not survivable — and
-  neither is losing the startup race with the CA, which is what happens next
-  once the host list is corrected:
-
-      whitelist bootstrap failed: first whitelist fetch failed and no cache exists:
-      Get "http://10.0.0.33:20100...": connection refused
-
-  With no maitreD nothing can be attested, so no system gets a certificate and
-  the cloud never starts. The symptom names the whitelist while the cause is
-  first the host list and then a race, which is what makes it expensive to find.
-  Starting the maitreD by hand once the CA was listening brought all eight
-  systems up in forty seconds, which is the whole of the diagnosis.
-
-  On a host that has run before, a stale `whitelist.cache.json` hides both: the
-  maitreD continues on the cache and every system loops on "Executable not in
-  whitelist" until the five-minute ticker succeeds. That is the cottage's
-  version, and it costs five minutes of denied attestation after every deploy
-  and every power cut, during which nothing enrolls and the heating is
-  uncontrolled.
-
-  Two fixes, and the second matters more. The CA could authorize its own host's
-  addresses by default: it knows them, and a process on the CA's own machine is
-  already trusted through loopback, so this grants nothing that was not granted
-  already. And the maitreD's *initial* fetch should retry with a short backoff
-  before settling into the five-minute cadence — one attempt against a CA
-  starting in the same second is a race the framework need not lose.
 
 - **`tls: bad record MAC` on a subscription stream.** Seen twice in three
   minutes on the testbed, 18 August, on the thermostat following the ds18b20's
@@ -90,18 +41,14 @@ say why here and then delete the entry.
 
 ## Security
 
-- **`/kgraph` and `/smodel` are governed by nothing.** They are served by
-  `handleThreeParts`, which never calls `permitted`, so every system's ontology
-  is readable over plain HTTP by anything that can reach the port. Closing it
-  properly means registering them as services so a token can be minted; the
-  cheaper half is to refuse callers with no certificate. Discussed and set
-  aside as too complicated for one sitting — the exposure is still open.
+- **`/kgraph` and `/smodel` are governed by authentication only.** They now
+  refuse a caller this cloud's CA did not enroll (`enrolled` in
+  `mbaigo/usecases/servers_handlers.go`), which was the cheaper half. What is
+  left is registering them as services, so that which enrolled system may read
+  a system's ontology is a policy decision with a token, like every other read.
 - **`nurse` names a public triple store.** `nurse/thing.go` has
   `GraphDB_URL: "http://13.79.36.131:7200/repositories/arrowhead-skoghall-v2"`
   as a template default: a public address, plain HTTP, no credentials.
-- **The kgrapher sends no credentials to GraphDB** and has no configuration
-  field for any. GraphDB supports users and tokens; this deployment uses
-  neither.
 - **A policy cannot say "heaters only", so the cottage lets the ethermostat
   switch the bathroom light.** Found 27 September 2026. The deployed rule is
   `{"subject": "ethermostat", "missions": ["actuation"], "actions": ["read",
@@ -131,20 +78,41 @@ say why here and then delete the entry.
 
 ## Correctness
 
+- **A fresh install on one host is refused at the CA.** Reproduced from nothing
+  on a second Pi, 22 August. `usecases.setupDefaultConfig` seeds every core
+  URL with the host's LAN address, so a maitreD reaching the CA arrives from
+  that address, while the CA's own template authorizes maitreD enrollment from
+  `127.0.0.1` and `::1` only. Two defaults written by the same framework
+  disagree:
+
+      certify: denied maitreD enrollment from "10.0.0.33" (maitreDHosts=[127.0.0.1 ::1])
+
+  With no maitreD nothing can be attested, and the message each system prints
+  is about the CA, not about this list. The fix: the CA authorizes its own
+  host's addresses by default. It knows them, and a process on the CA's own
+  machine is already trusted through loopback, so this grants nothing new.
+
+  (The second defect found that day, the maitreD fetching the whitelist once
+  at startup and exiting when the CA was not yet up, went with the maitreD's
+  copy of the whitelist: the CA now reads `whitelist.json` per request and the
+  maitreD holds none.)
+
 - **A system that exits at the cottage is never restarted.** `Restart=on-failure`
   in `mbaigo-cloud.service` watches `start_systems.sh`, which returns once the
   tmux session exists; the systems inside it are nobody's children. Any
   `log.Fatal` leaves that system down until someone notices, and for the
   meteorologue or the ethermostat that is the heating. One systemd unit per
-  system, or a watchdog over the panes.
+  system, or a watchdog over the panes. The units now exist
+  (`quartermaster/systemd/mbaigo@.service`, `Restart=on-failure`); what is left
+  is moving the cottage onto them, after the lab bench (see *Releases*).
+- **The systems README lists `parallax4`**, four PWM servos, and there is no
+  such directory. Write it or remove the row.
 - **The power-cut path has never been tested end to end.** The meteorologue
   now waits for Netatmo and the ethermostat builds controllers without
   thermometers (27 September 2026), but only in unit tests. The real test:
   power off the Pi *and* the router, bring the Pi back first, and check the
   plugs come on within `frostGuardMinutes` plus the start time.
 
-- **The systems README calls the thermostat a PID controller.** Its code has
-  only `Kp` and `Ki`.
 - **`thermostat`'s `controller_2` asks for a temperature and a rotation that
   nothing provides**, on the testbed. Every control cycle logs a failure for it.
   Either give it providers or remove it from the configuration.
@@ -187,165 +155,35 @@ say why here and then delete the entry.
   way at present to say "stop now". A revocation list checked at the provider
   would be the obvious answer and is not written.
 
-- **meteorologue reports success while serving frozen readings.** Confirmed on
-  the cottage 25 August 2026: every temperature flatlined at 13:58 and stayed
-  flat for hours while the pane logged `Netatmo: data refreshed` every five
-  minutes and the Netatmo phone app showed live values. Two defects compound in
-  `meteorologue/thing.go`:
+- **meteorologue: what is left of the frozen readings.** On 25 August 2026 the
+  cottage's temperatures flatlined for hours while the pane logged success:
+  Netatmo signals an expired token with 403, which was not treated as expiry,
+  and the error envelope unmarshaled into an empty station list that was then
+  logged as a refresh. Both are fixed: 401 and 403 both refresh, and a reply
+  with no station data is logged as such. A reading older than `staleAfter`
+  (30 minutes) is logged as a warning and still served, deliberately:
+  withholding a temperature is the frost guard's decision, not the poller's.
+  `tokens.json` is ignored by git through `*.json`.
 
-  **Cause confirmed 25 August, from the timing.** The cloud started at 10:58 and
-  `newTokenManager` refreshes on startup, so the access token was minted then.
-  Netatmo access tokens live 10800 s. The readings froze at 13:58 — three hours
-  to the minute. The token expired exactly on schedule and the expiry was never
-  noticed, because the pane never once printed `Netatmo: access token expired,
-  refreshing...`: Netatmo signals an expired token with **403** and
-  `{"error":{"code":3,...}}`, not 401. (The status is not logged, so it cannot be
-  read off directly — that is part of the defect.)
+  Open: **refresh-token rotation.** Netatmo rotates and invalidates both tokens
+  on every refresh. A failed `saveTokenFile` is still only a warning, leaving a
+  live token in memory and a dead one on disk, so the next restart has nothing
+  that works and the recovery is a browser on a headless Pi. Fail the refresh
+  when the file write fails. Not rechecked since August: whether a startup
+  refresh can race a second process on the same `tokens.json`, and whether the
+  refresh is serialized under the mutex with a double-check.
 
-  1. `getWithAutoRefresh` handles **only** status 401. Any other non-200 — 403,
-     429, 5xx — is returned as a body with a nil error. A Netatmo error envelope
-     (`{"error":{"code":26,...}}`) then unmarshals *successfully* into
-     `StationsDataResponse`, because Go ignores unknown fields, leaving
-     `Body.Devices` empty. `pollNetatmo` ranges over nothing, updates no cache
-     entry, and falls through to `log.Println("Netatmo: data refreshed")`. The
-     same bug class as the kgrapher/modeler error-body parse, but louder: the
-     system actively asserts success. Check the status, and treat an empty
-     device list as an error rather than a quiet no-op.
-
-  2. **Staleness is measured and then discarded.** `DashboardData.TimeUTC` is
-     parsed and `CachedMeasurement.Timestamp` is stored, and nothing ever reads
-     either. A reading older than a few poll periods should not be served as
-     current — the consumer cannot tell, and ethermostat's frost guard fires on
-     *absent* readings, not stale ones.
-
-  **Refresh-token rotation is the trap waiting at the fix.** Netatmo rotates and
-  invalidates *both* tokens on every refresh. `postToken` does persist the new
-  pair, so the happy path is correct, but three edges are sharp: (a)
-  `newTokenManager` refreshes on every startup, so any second process against the
-  same `tokens.json` — a stray instance, a copy rsynced to another Pi, a restart
-  racing a shutdown — leaves one holding an invalidated token and kills the grant
-  permanently; (b) a failed `saveTokenFile` is only a warning, leaving a live
-  token in memory and a dead one on disk; (c) the recovery path is
-  `authorizeWithBrowser`, which wants a browser on a headless Pi. Serialize the
-  refresh under the mutex with a double-check, and fail the refresh when the file
-  write fails.
-
-  Also: **`tokens.json` is not in `.gitignore`** though it is a bearer
-  credential. Nothing has leaked — no copy exists in the working tree — but it is
-  one `git add -A` from GitHub.
-
-  Safe only by luck on 25 August: the frozen values sat below setpoint, so
-  ethermostat held the plugs on and the radiators' own thermostats governed. Had
-  they frozen above setpoint the plugs would have been held off indefinitely with
-  no system reporting a fault. See the philosopher note in
-  `chronicler/README.md` — *this signal has not changed since Tuesday* is the
-  check that catches all of this from outside.
-
-- **DONE 30 August 2026, except the Windows run:** the maitreD attests on
-  Linux, Windows and macOS (`maitreD/attest_<os>.go`), `make win` and
-  `make mac` build the portable set, the whitelist hashes every platform, and
-  a Mac maitreD enrolled with a Pi's CA and attested an envoy on the laptop.
-  What is left is the Windows test itself, planned for 31 August, and the
-  admin-host policy subject — a Mac or Windows host should be *authorized
-  less*, and that is a `policies.json` entry nobody has written yet.
-
-- **maitreD is Linux-only, and does not say so.** Attestation resolves a PID to
-  an executable by reading `/proc/<pid>/exe` (`maitreD/hostload.go`,
-  `resolveExecutable`). That is the *entire* platform dependency — the CA passes
-  the PID in `X-Process-PID` and picks which maitreD to ask from the CSR's
-  `RemoteAddr`, so there is no socket-to-process mapping to port, which is the
-  part that would have been hard.
-
-  **The trap is that it compiles everywhere and then lies.** `GOOS=darwin` and
-  `GOOS=windows` both build today, because `os.Readlink` is portable; it simply
-  fails at runtime with ENOENT, and `describeResolutionFailure` maps that to
-  *"no process %d: it exited before it could be attested"*. An operator on a Mac
-  would be told the process vanished, not that the platform is unsupported. Fix
-  that message first, whatever else happens.
-
-  The port itself follows the convention `busdriver` and `sailor` already use
-  (`can_linux.go`): split into `hostload_linux.go` / `_darwin.go` / `_windows.go`.
-  - **darwin**: `proc_pidpath()` from `<libproc.h>`, needs cgo, unprivileged for
-    same-UID processes. Returns a *path*, so it hashes the file rather than the
-    running inode — weaker than Linux. `SecCodeCheckValidity` is the native repair.
-  - **windows**: `QueryFullProcessImageName` via `golang.org/x/sys/windows` — no
-    cgo needed, and *stronger* than Linux in one respect, since the loader locks
-    a running image so its bytes cannot change under the hash.
-
-  Three things make a Mac or Windows host awkward regardless of the code:
-  whitelist churn (a dev machine's binaries are build outputs, not deployed
-  artifacts, so every `go build` needs re-registering); reachability (the CA
-  connects *inbound* to `maitreDHosts`, and a laptop's IP changes per network —
-  see the maitreDHosts item above); and the self-declared PID (a process must be
-  on the CSR's host but may name a whitelisted sibling's PID — a narrow surface
-  on a dedicated Pi, a wide one on a general-purpose machine). The CA's attest
-  call is also plain HTTP (`ca/thing.go`).
-
-  **Decided 25 August 2026:** an admin host gets its own subject in
-  `policies.json` with read-only rights — no actuation. A weaker attestation
-  domain should be *authorized less*, not refused; that is what ABAC is for. The
-  governing principle is not macOS-versus-Linux but **a controller must be
-  present when nobody is, and reachable at the same address tomorrow** — which a
-  laptop is not, and a Mac mini on a fixed address would be. Note also that the
-  Mac already holds the most consequential position in the system as the *build
-  machine*: the whitelist attests that a binary is the one that was built, never
-  that it was built correctly.
-
-  Build the darwin port when there is a user for it (there is: `envoy` on the
-  laptop). Draw the boundary so Windows is later a file rather than a refactor,
-  and build it when a real Windows host appears — plausible in a plant, where
-  engineering workstations and Cadmatic are Windows, but nobody is asking today.
-
-- **DONE 30 August 2026: the operator can see the cloud.** `envoy -serve` proxies
-  the painter's canvas on 127.0.0.1, the canvas panel opens on a click and links
-  to each system's `/doc`, and the whole thing runs from `systems.txt` like any
-  other system. What that took, beyond the proxy itself, is worth remembering:
-  a one-shot tool promoted to a resident system needed resident behaviour in
-  three separate places — it waited 90 s for a certificate and exited, it treated
-  "nothing discovered yet" as fatal, and it had never met a token expiry. Each
-  failed only on a restart, which is exactly when somebody opens the viewer.
-
-  Still open from the original entry: `/doc` itself. See the entry below.
-
-- **A person cannot see the painter's canvas, and the fix is a delegating envoy.**
-  `view` and `model` are unit-asset services, so they go through `permitted()`
-  and want a token; on HTTPS the listener is `RequireAndVerifyClientCert`, so a
-  browser fails the handshake outright. The check therefore guards a door only
-  the wrong caller can open — nothing machine-side consumes the canvas, only a
-  human does.
-
-  **Decided 25 August 2026:** give `envoy` a proxy mode rather than giving the
-  painter a login. Delegation is the pattern already established, it changes no
-  invariant — systems hold certificates, people do not — and it keeps human
-  identity, sessions and credential storage out of the framework entirely. The
-  painter-with-a-login alternative was considered and set aside: it works from
-  any browser anywhere, but it makes the painter a confused deputy and puts
-  password handling into a system whose job is drawing.
-
-  It should be simpler than proxying usually is: the canvas fetches with a
-  **relative** URL (`fetch("model", …)` in `painter/page.go`), so serving it under
-  the same path on localhost needs no URL rewriting.
-
-  Constraints for whoever builds it:
-  - **Bind 127.0.0.1 only.** Binding the LAN would turn one delegated credential
-    into an open gateway for anyone on the network — the boundary warning from
-    `chronicler/README.md`, one level down.
-  - **GET only.** envoy already searches with `Search4MultipleServicesAs(…, "read")`
-    and registers no services; a proxy is tempting to make general, and must not be.
-  - **Guard against DNS rebinding.** A page in the operator's browser can be made
-    to issue requests to 127.0.0.1. Check `Host`/`Origin`, or require a secret in
-    the path.
-  - **A mode flag, not a second binary** — the whitelist keys on the hash, so one
-    binary means one entry to maintain.
-  - It becomes **long-lived**, unlike the one-shot capture, so it is the first
-    consumer to exercise proactive token renewal in anger. That comes free from
-    the `consumption.go` renewal work, but it is now load-bearing rather than
-    theoretical.
-
-  Runs on the Pi today; runs on the laptop once the darwin maitreD exists, which
-  is the reason to do that port. **beehive is deliberately excluded** — it
-  actuates, and a browser that can switch a heater with nothing attested behind
-  it is a different decision that has not been taken.
+- **An admin host should be authorized less.** Decided 25 August 2026: a Mac
+  or Windows host, whose maitreD attests a path rather than the running image,
+  gets its own subject in `policies.json` with read-only rights and no
+  actuation. A weaker attestation domain is authorized less, not refused. The
+  governing principle is that a controller must be present when nobody is,
+  and reachable at the same address tomorrow, which a laptop is not. Nobody
+  has written that policy entry yet.
+- **Windows systems survive a reboot only through a scheduled task.** The
+  Windows test of 31 August used `schtasks`; a Windows service is the tidy end
+  state. Not yet tested: a different-user process being refused on Windows,
+  which is reasoned, not measured.
 
 - **`/doc` is still anonymous on every plaintext port, and now load-bearing.**
   Trimmed on 30 August so it names only the address the request arrived on
@@ -375,14 +213,6 @@ say why here and then delete the entry.
   host; (3) then replace the plaintext page with a minimal self-status: identity,
   enrollment state, what it is retrying. Not the cloud's structure.
 
-- **The maitreD serves a stale whitelist for up to five minutes after a redeploy.**
-  It loads `whitelist.cache.json` at startup and re-syncs from the CA every five
-  minutes, so every binary rebuilt in between fails attestation with *"Executable
-  not in whitelist"* — three times on 30 August, each time looking like a fresh
-  fault. It recovers on its own and the cache is what makes it survive a CA
-  outage, so this is a trade rather than a defect; what is missing is that
-  nothing says "the list I am judging against is N minutes old".
-
 - **System-level mobility is not derived.** Agreed 30 August: an asset declares
   what constrains it, and a system's mobility is the most restrictive of its
   assets — fixed if any is fixed, tethered if any is tethered (union of tethers),
@@ -392,20 +222,54 @@ say why here and then delete the entry.
   value can contradict its assets, and it goes stale silently the first time an
   asset with a GPIO pin is added to a system marked movable.
 
-- **CI is red until mbaigo is tagged.** The systems build against the module
-  proxy in CI and against the local checkout through `go.work` on the desk,
-  and the ESR now uses `components.LocalCloudHeader` and
-  `components.ServiceRegistrarStandby`, which exist in no tagged mbaigo. Tag
-  `v0.1.0-alpha.13` and bump the pins, as every framework change eventually
-  requires; `make rpi` on the desk does not notice, which is the trap.
+## Releases and deployment
 
-- **DONE 31 August 2026: Windows attestation tested.** An unelevated maitreD on
-  a Windows 10 machine attested an envoy — same user — and an envoy launched
-  elevated (`/rl HIGHEST`): both approved, certificate issued, canvas served.
-  Elevation is not the boundary; the user is. What is *not* yet tested is a
-  different-user process being refused; reasoned, not measured. Left over:
-  installing the systems as a Windows service so they survive a reboot without
-  a scheduled task — the test used `schtasks`.
+- **The release key is not made yet.** Decided 13 December 2026: it lives on a
+  USB stick, so that signing a release needs a person and the stick as well as
+  write access to the LTU server. Make it on the stick
+  (`cd quartermaster && go run . -keygen /Volumes/<stick>/release-ed25519.pem`),
+  keep a second copy on another stick kept elsewhere, and make the stick's path
+  `RELEASE_KEY`'s default in the Makefile. Until then no quartermaster installs
+  anything: it needs both `manifestURL` and `publicKey`.
+- **No host runs on the systemd units yet.** First the lab Pi 4: disable
+  `mbaigo-cloud.service`, install the user units, `enable-linger`, enable one
+  instance per system. That is also the first real run of the quartermaster's
+  self-update and of `mbaigo-rollback@.service`. The cottage only after both
+  have worked on the bench.
+- **The quartermaster does not order updates across hosts.** Each host updates
+  on its own timer, so a lead registrar can be updated before its standby. The
+  election hands over within a second, which has been tolerable, but the order
+  the rollout is meant to have is not guaranteed.
+- **A CA run as its own user is out of the quartermaster's reach.** It is in
+  another user's systemd manager, so it is updated by hand, as DEPLOYMENT.md's
+  recommended one-host layout has it.
+- **The lab Pi 4 (192.168.1.5) is still to be redeployed**: esr, orchestrator
+  and uaclient (the Siemens PLC at 192.168.1.111), in unsecured mode, as a
+  cloud of its own. Waiting for the cloud's name; it must not be `cpslab`, or
+  its registrar joins the election with the Pi 3 and the Pi 5.
+- **The lab Pis churn on DHCP.** Static addresses for the Pi 4 (.5), the Pi 3
+  (.6) and the Pi 5 (.16) before anything is automated against them.
+- **The modeler does not push to SysView yet on the laptop**: `sysViewURL` is
+  unset there, and port 8686 has to be open on the Mac.
+
+## Loose ends in the systems
+
+- **The helm is duplicated** in `loader` and `parallax360`: one pilot, a
+  priority list, stop by anyone, silence is a stop. It belongs in mbaigo, once,
+  before a third vehicle copies it again.
+- **`Metres` in JSON keys** of the gamer, loader and cartographer, against the
+  US spelling everything else uses (parallax360 says `Meters`). Renaming a key
+  breaks every deployed `systemconfig.json`, so read both for one release.
+- **spiker**: magnetometer calibration (hard and soft iron); a continuous gyro
+  zero rather than one at startup; recovering when the chip resets; reading
+  the FIFO rather than polling; SysML units for m/s², rad/s and µT.
+- **cartographer**: heading from the spiker's gyroscope rather than from the
+  difference of the wheels, and wheel steps gated out when they disagree with
+  it, which is what slip looks like.
+- **`afo-lis.ttl` uses a range class it does not declare.**
+- **A light beam shorter than modboss's poll period can be missed.** If parts
+  must be counted, the WAGO program should latch or count the interruption and
+  modboss stream the count.
 
 ## Vocabulary
 
@@ -430,8 +294,6 @@ Options, none of them taken yet:
 
 The middle option is probably right and is exactly the kind of breaking change
 the release pause exists to batch.
-
-
 
 - **The painter shows no core systems on the cottage's canvas.** Fixed in the
   code and deliberately not deployed: the cloud was left running on 6 September
@@ -473,8 +335,7 @@ the release pause exists to batch.
   location. `modeler/maf_test.go` fails if the missions, the units mAF must
   declare or the core systems drift again. Not yet loaded in a SysML v2 tool;
   `MAF_SAMPLE=<file> go test -run CarriesUnits` in the modeler writes a model
-  to check. The modeler needs the next mbaigo release for
-  `usecases.SysMLUnitRefs`.
+  to check.
 
   Closed the same day: `modeler/mAF.sysml` is now generated (`go generate`,
   `cmd/mafgen`) from `kgrapher/ontologies/afo.ttl`, `afo-maf-mapping.tsv` and
@@ -485,8 +346,8 @@ the release pause exists to batch.
   subscribability, which the model generator now fills from the same
   functions the graph is written from), 15 written by the model generator,
   16 deliberately not modeled. Still to do: load a generated model in a
-  SysML v2 tool (`MAF_SAMPLE=<file> go test -run CarriesUnits` writes one);
-  release mbaigo v0.4.3, which the modeler needs; and decide whether
+  SysML v2 tool (`MAF_SAMPLE=<file> go test -run CarriesUnits` writes one),
+  and decide whether
   FunctionalLocation becomes a part. `kgrapher/files/afo.ttl` (AFO 1.0.0) and
   `modeler/afo.sysml` (its April hand translation) are read by nothing.
 
@@ -497,3 +358,11 @@ and the whole subscription mechanism are committed and tested, and only the last
 has been near a Raspberry Pi. The staged-upgrade path for the discovery form —
 an old orchestrator with a new consumer — is covered by unit tests and has never
 been run as a mixed cloud.
+
+The quartermaster (install, verify, roll back, update itself) is tested against
+a fake systemd only. parallax360 has not driven a wheel: the feedback decoding,
+the PWM through sysfs on the RP1 and the control loop's gains are from the
+datasheet and a simulated robot.
+
+modboss's shared, reconnecting connection and its poller are tested against a
+fake Modbus server only, not yet against the WAGO.

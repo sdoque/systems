@@ -1,0 +1,56 @@
+# Publishes human-readable documentation for the Arrowhead Framework Ontology
+# (AFO) to GitHub Pages, next to machine-readable copies of the ontology.
+# https://w3id.org/synecdoque/afo redirects here.
+name: Ontology docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'kgrapher/ontologies/afo.ttl'
+      - '.github/workflows/ontology-docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}afo/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pylode==3.6.1
+      - name: Build
+        run: |
+          set -euo pipefail
+          src=kgrapher/ontologies/afo.ttl
+          out=site/afo
+          mkdir -p "$out"
+          cp "$src" "$out/afo.ttl"
+          rdfpipe -i turtle -o xml     "$src" > "$out/afo.rdf"
+          rdfpipe -i turtle -o json-ld "$src" > "$out/afo.jsonld"
+          rdfpipe -i turtle -o nt      "$src" > "$out/afo.nt"
+          python -m pylode "$src" -o "$out/index.html"
+          # pyLODE joins dcterms:title and rdfs:label; keep one title and
+          # add the download links under it.
+          links='<p>Download: <a href="afo.ttl">Turtle</a> | <a href="afo.rdf">RDF/XML</a> | <a href="afo.jsonld">JSON-LD</a> | <a href="afo.nt">N-Triples</a></p>'
+          sed -i "0,/<h1>.*<\/h1>/s#<h1>.*</h1>#<h1>Arrowhead Framework Ontology (AFO)</h1>$links#" "$out/index.html"
+          grep -q 'href="afo.ttl"' "$out/index.html"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
